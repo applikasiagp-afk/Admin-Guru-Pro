@@ -137,7 +137,6 @@
         </div>
     </div>
 
-    <!-- Ubah h-screen menjadi h-[100dvh] agar mentok dengan aman di layar HP -->
     <div id="app-container" class="hidden h-[100dvh] flex flex-col overflow-hidden relative">
         <header class="glass-panel sticky top-0 z-30 px-4 py-3 shadow-sm flex items-center justify-between">
             <div class="flex items-center gap-3">
@@ -272,7 +271,6 @@
         const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRvdHpjcGpvZW13d2RpemprbGNxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODU4MzUyMjYsImV4cCI6MjEwMTQxMTIyNn0.iydjOuBHOT0f_7lqcvcFLQVarKToXp2hIADgf_MOenU'; 
         
         let _supabase;
-        // Hanya inisialisasi jika URL valid (dimulai dengan http/https)
         if (typeof supabase !== 'undefined' && SUPABASE_URL.startsWith('http')) {
             _supabase = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
         }
@@ -298,7 +296,7 @@
             try {
                 console.log("Mencoba login untuk:", emailOrNip);
 
-                // 1. Ambil data dari tabel teachers (Tabel Akun) tanpa .single()
+                // 1. Ambil data dari tabel teachers
                 const { data: teachers, error } = await _supabase
                     .from('teachers')
                     .select('*')
@@ -310,20 +308,15 @@
                     return { success: false, message: "Terjadi kesalahan pembacaan database." };
                 }
 
-                // Jika data tidak ditemukan
                 if (!teachers || teachers.length === 0) {
-                    // Cek apakah tabel kosong atau terblokir RLS
                     const { data: checkData, error: checkError } = await _supabase.from('teachers').select('nip').limit(1);
-                    
                     if (checkError || !checkData || checkData.length === 0) {
                          console.warn("Tabel kosong atau RLS aktif!");
                          return { success: false, message: "Database kosong atau akses ditolak (Cek RLS Supabase)!" };
                     }
-                    
                     return { success: false, message: "Email/NIP atau Password salah/tidak terdaftar!" };
                 }
                 
-                // Ambil data pertama yang cocok
                 const teacher = teachers[0]; 
 
                 if (teacher.status !== 'aktif' && teacher.status !== 'Aktif') {
@@ -355,9 +348,8 @@
         }
 
         async function supabaseSaveAppData(nip, stateData) {
-            if (SUPABASE_URL === 'YOUR_SUPABASE_URL' || !SUPABASE_URL.startsWith('http')) return { success: true }; // Mode Simulasi
+            if (SUPABASE_URL === 'YOUR_SUPABASE_URL' || !SUPABASE_URL.startsWith('http')) return { success: true }; 
 
-            // Opsional: Tetap update profil (Nama, sekolah) di tabel teachers
             await _supabase
                 .from('teachers')
                 .update({ 
@@ -367,7 +359,6 @@
                 })
                 .eq('nip', nip);
 
-            // Simpan progres aplikasi ke tabel teacher_data menggunakan Upsert
             const { error: dataError } = await _supabase
                 .from('teacher_data')
                 .upsert({ nip: nip, app_data: stateData }); 
@@ -376,7 +367,8 @@
             return { success: true };
         }
 
-        let state = {
+        // Default State Kosong (Kerangka Dasar)
+        const defaultState = {
             teacher: { name: '', subject: '', school: '', nip: '' },
             filters: { kelas: '', semester: 'Ganjil', tahun: '2026/2027' },
             classes: [],
@@ -388,6 +380,9 @@
             currentAbsensiDate: null,
             archives: []
         };
+
+        // State Aktif Aplikasi
+        let state = JSON.parse(JSON.stringify(defaultState));
 
         let syncTimeout;
         function syncToCloud() {
@@ -494,13 +489,23 @@
                 resetLoginBtn(btnSubmit);
                 
                 if(response.success) {
-                    if(response.appData && response.appData !== "{}" && response.appData !== "") {
+                    // Reset state ke default sebelum memuat data baru (Mencegah data guru sebelumnya menempel)
+                    state = JSON.parse(JSON.stringify(defaultState));
+
+                    if(response.appData) {
                         try {
                             const savedState = typeof response.appData === 'string' ? JSON.parse(response.appData) : response.appData;
-                            state = savedState;
+                            
+                            // Pastikan data yang disimpan memiliki struktur yang benar (bukan sekedar object kosong {})
+                            if(savedState && savedState.semesterData && Object.keys(savedState).length > 0) {
+                                state = savedState;
+                            }
                         } catch(err) { console.error("Gagal membaca data tersimpan", err); }
                     }
                     
+                    // Pastikan object teacher ada jika state kacau
+                    if(!state.teacher) state.teacher = {};
+
                     state.teacher.name = response.user.name;
                     state.teacher.school = response.user.school;
                     state.teacher.subject = response.user.subject;
@@ -511,6 +516,7 @@
                     showToast(response.message, 'error');
                 }
             } catch(error) {
+                console.error("Error pada Login:", error);
                 resetLoginBtn(btnSubmit);
                 showToast('Terjadi kesalahan jaringan/server!', 'error');
             }
@@ -537,6 +543,10 @@
                 document.getElementById('app-container').classList.add('hidden');
                 document.getElementById('login-screen').classList.remove('hidden');
                 document.getElementById('login-pass').value = '';
+                
+                // Bersihkan state agar data tidak bocor ke sesi login berikutnya
+                state = JSON.parse(JSON.stringify(defaultState));
+                
                 showToast('Berhasil keluar');
             });
         }
